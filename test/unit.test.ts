@@ -321,8 +321,8 @@ describe("event", () => {
     const parsed = parseEventDocument(ICLOUD_ICS);
     const current = componentToEvent(parsed, { tz: TZ, calendarId: "c", calendarName: "C", readOnly: false });
     const out = patchEvent(parsed, current, { start: "2026-08-18T13:00", location: "", notes: null, title: "Weekly sync v2" }, TZ);
-    expect(out).toContain("DTSTART:20260818T200000Z");
-    expect(out).toContain("DTEND:20260818T210000Z");
+    expect(out).toContain("DTSTART;TZID=America/Los_Angeles:20260818T130000");
+    expect(out).toContain("DTEND;TZID=America/Los_Angeles:20260818T140000");
     const master = parseEventDocument(out).master;
     expect(master.props.some((p) => p.name === "LOCATION")).toBe(false);
     expect(master.props.some((p) => p.name === "DESCRIPTION")).toBe(false);

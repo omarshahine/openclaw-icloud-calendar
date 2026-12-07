@@ -170,8 +170,8 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
           }
         }
       }
-      const startParts = start.kind === "date" ? { year: start.year, month: start.month, day: start.day, hour: 0, minute: 0, second: 0 } : partsInZone(start.date, start.tzid ?? opts.tz);
-      const zone = start.kind === "datetime" && start.tzid ? start.tzid : opts.tz;
+      const zone = start.kind === "datetime" ? start.tzid ?? (start.floating ? opts.tz : "UTC") : opts.tz;
+      const startParts = start.kind === "date" ? { year: start.year, month: start.month, day: start.day, hour: 0, minute: 0, second: 0 } : partsInZone(start.date, zone);
       const exp = expandRrule(rrule, { start: startParts, allDay, tz: zone, rangeStart: opts.range.start, rangeEnd: opts.range.end, exdates, cap: opts.occurrenceCap ?? 50 });
       if (exp.supported) {
         ev.nextOccurrences = exp.occurrences.map((o) => (o instanceof Date ? formatIsoInZone(o, opts.tz) : formatDateOnly(o.year, o.month, o.day)));
@@ -383,7 +383,24 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
   }
   if (input.start !== undefined || input.end !== undefined || input.duration !== undefined || input.allDay !== undefined) {
     const times = resolveTimes(input, tz, current);
+    const originalStart = getProp(v, "DTSTART");
+    const originalDate = originalStart ? parseICalDate(originalStart.value, originalStart.params, tz) : undefined;
     applyTimes(v, times);
+    if (!times.allDay && originalDate?.kind === "datetime" && times.start && times.end) {
+      if (originalDate.tzid || originalDate.floating) {
+        const zone = originalDate.tzid ?? tz;
+        const params: Record<string, string> = originalDate.floating ? {} : { TZID: zone };
+        const localValue = (date: Date) => {
+          const p = partsInZone(date, zone);
+          return `${toICalDate(p.year, p.month, p.day)}T${[p.hour, p.minute, p.second].map(n => String(n).padStart(2, "0")).join("")}`;
+        };
+        setProp(v, "DTSTART", localValue(times.start), params);
+        setProp(v, "DTEND", localValue(times.end), params);
+      }
+      if (times.start.getTime() === originalDate.date.getTime() && originalStart) {
+        setProp(v, "DTSTART", originalStart.value, originalStart.params);
+      }
+    }
     if (times.allDay !== current.allDay) {
       // Switching all-day <-> timed invalidates per-instance overrides and RRULE date types.
       parsed.vcal.children = parsed.vcal.children.filter((c) => c === v || c.name !== "VEVENT");
@@ -401,6 +418,10 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
   }
   const allDayNow = getProp(v, "DTSTART")?.params.VALUE === "DATE";
   applyRecurrence(v, input.recurrence, tz, allDayNow);
+  if (input.recurrence === null) {
+    parsed.vcal.children = parsed.vcal.children.filter(c => !parsed.overrides.includes(c));
+    parsed.overrides = [];
+  }
   applyAlarms(v, input.alarms);
   const now = toICalUtc(new Date());
   setProp(v, "DTSTAMP", now);
