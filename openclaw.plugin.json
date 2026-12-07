@@ -20,17 +20,19 @@
         "oneOf": [
           {
             "type": "string",
-            "description": "App-specific password (plaintext or env interpolation via ${VAR})"
+            "description": "App-specific password (plaintext or env interpolation via ${VAR}; discouraged, prefer a SecretRef)"
           },
           {
             "type": "object",
-            "description": "SecretRef for the app-specific password",
+            "description": "SecretRef for the app-specific password, resolved by the OpenClaw secrets runtime",
             "properties": {
               "source": {
                 "type": "string",
                 "enum": [
                   "env",
-                  "file"
+                  "file",
+                  "exec",
+                  "store"
                 ]
               },
               "provider": {
@@ -47,7 +49,7 @@
             ]
           }
         ],
-        "description": "App-specific password from appleid.apple.com: plain string, ${ENV_VAR}, or SecretRef object"
+        "description": "App-specific password from appleid.apple.com: SecretRef object (env, file, exec, or store), ${ENV_VAR}, or plain string"
       },
       "timezone": {
         "type": "string",
@@ -83,7 +85,7 @@
     "appPassword": {
       "label": "App-Specific Password",
       "sensitive": true,
-      "help": "Generate at appleid.apple.com \u2192 Sign-In and Security \u2192 App-Specific Passwords (two-factor authentication required). Accepts a string, ${ENV_VAR}, or a SecretRef object. Never use your Apple Account password."
+      "help": "Generate at appleid.apple.com \u2192 Sign-In and Security \u2192 App-Specific Passwords (two-factor authentication required). Prefer a SecretRef, e.g. {\"source\":\"store\",\"provider\":\"default\",\"id\":\"ICLOUD_APP_PASSWORD\"} for the OpenClaw secret store. Also accepts ${ENV_VAR} or a plain string. Never use your Apple Account password."
     },
     "timezone": {
       "label": "Time Zone",
@@ -106,6 +108,16 @@
     "readOnly": {
       "label": "Read Only",
       "help": "Disable create/update/delete tools entirely."
+    }
+  },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        {
+          "path": "appPassword",
+          "expected": "string"
+        }
+      ]
     }
   },
   "contracts": {

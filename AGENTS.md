@@ -5,7 +5,7 @@ OpenClaw plugin: Apple iCloud Calendar over CalDAV (Apple ID + app-specific pass
 ## Project Structure
 
 - `src/index.ts` — plugin entry (`definePluginEntry`), registers `icloud_calendar_*` tools; write tools skipped when `readOnly`
-- `src/config.ts` — config + SecretRef resolution (`env` / `file` provider into `~/.openclaw/secrets.json`)
+- `src/config.ts` — config; `appPassword` is a manifest secret input (`configContracts.secretInputs`), so the gateway resolves SecretRefs (`env`/`file`/`exec`/`store`) and passes the string. The built-in `env` / `file` (`~/.openclaw/secrets.json`) resolver is only a fallback for hosts that pass a ref through unresolved; unresolved `store`/`exec` refs fail closed
 - `src/caldav/` — `xml.ts` (parser + DAV bodies), `client.ts` (fetch, manual redirects, retry, error mapping), `discovery.ts` (principal → home → calendars, cached `Session`), `query.ts` (time-range REPORT, UID lookup)
 - `src/ical/` — `component.ts` (RFC 5545 parse/serialize), `tz.ts` (Intl-only tz), `rrule.ts` (parse/build/expand), `event.ts` (Event JSON ⇄ VEVENT)
 - `src/tools/` — `schemas.ts` (typebox; optional params are nullable), `handlers.ts`

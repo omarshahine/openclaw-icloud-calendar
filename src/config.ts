@@ -1,5 +1,11 @@
 /**
  * Plugin configuration and secret resolution.
+ *
+ * `appPassword` is declared as a secret input in openclaw.plugin.json
+ * (`configContracts.secretInputs`), so the OpenClaw secrets runtime resolves
+ * SecretRefs (env, file, exec, store) before the plugin sees its config and
+ * hands us the resolved string. The resolver below is only a fallback for
+ * hosts that pass a SecretRef through unresolved.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -9,7 +15,7 @@ import { CalDavError } from "./errors.js";
 import { isValidTimeZone } from "./ical/tz.js";
 
 export interface SecretRef {
-  source: "env" | "file";
+  source: "env" | "file" | "exec" | "store";
   provider: string;
   id: string;
 }
@@ -69,7 +75,12 @@ export function resolveSecretRef(ref: SecretRef, secretsPath = join(homedir(), "
       }
     }
     default:
-      return undefined;
+      // exec / store refs can only be resolved by the OpenClaw secrets runtime.
+      throw new CalDavError(
+        "not_configured",
+        `appPassword SecretRef (source "${String((ref as { source?: unknown }).source)}") was not resolved by the gateway. ` +
+          "This source needs an OpenClaw version that resolves plugin secret inputs; check `openclaw secrets audit` and reload secrets.",
+      );
   }
 }
 
