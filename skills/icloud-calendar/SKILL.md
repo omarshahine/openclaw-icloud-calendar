@@ -42,6 +42,10 @@ results are ISO 8601 with an offset in the plugin's configured `timezone`; all-d
 
 ## Recurring events
 
+All-day recurrence cutoffs use a calendar date. A date-time cutoff, including one retained
+when converting a timed series to all-day, uses its date in the configured timezone.
+Updates and deletes require a calendar selector when several calendars contain the same UID.
+
 Query results return the series master with `recurrence` and, when in range, `nextOccurrences`
 (best-effort client-side expansion of common rules). `overrideCount` > 0 means some instances
 were individually edited on another device; v1 edits/deletes the whole series only. Tell the

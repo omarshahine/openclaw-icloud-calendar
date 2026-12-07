@@ -10,9 +10,10 @@ export const recurrenceSchema = Type.Object(
     frequency: Type.Union([Type.Literal("DAILY"), Type.Literal("WEEKLY"), Type.Literal("MONTHLY"), Type.Literal("YEARLY")]),
     interval: OptNull(Type.Integer({ minimum: 1, description: "Every N periods (default 1)" })),
     count: OptNull(Type.Integer({ minimum: 1, description: "Total number of occurrences (mutually exclusive with until)" })),
-    until: OptNull(Type.String({ description: "Last occurrence date/time (ISO 8601). Mutually exclusive with count." })),
+    until: OptNull(Type.String({ description: "Last occurrence date/time (ISO 8601). All-day rules use a date; a timed cutoff is converted to its date in the configured timezone. Mutually exclusive with count." })),
     byDay: OptNull(Type.Array(Type.String(), { description: 'Weekdays: ["MO","WE","FR"]. For MONTHLY, ordinal form like "2TU" (second Tuesday) or "-1FR" (last Friday).' })),
     byMonthDay: OptNull(Type.Array(Type.Integer(), { description: "Days of month for MONTHLY, e.g. [1, 15] or [-1] for last day" })),
+    weekStart: OptNull(Type.Union([Type.Literal("MO"), Type.Literal("TU"), Type.Literal("WE"), Type.Literal("TH"), Type.Literal("FR"), Type.Literal("SA"), Type.Literal("SU")], { description: "Week anchor for weekly recurrence intervals. Default: MO." })),
   },
   { additionalProperties: false },
 );
@@ -63,7 +64,7 @@ export const createSchema = Type.Object(
 export const updateSchema = Type.Object(
   {
     uid: Type.String({ description: "UID of the event to update" }),
-    calendar: OptNull(Type.String({ description: "Calendar id or name the event lives in; speeds up lookup" })),
+    calendar: OptNull(Type.String({ description: "Calendar id or name the event lives in; required if multiple calendars contain this UID" })),
     ...writableFields,
     clearRecurrence: OptNull(Type.Boolean({ description: "Set true to remove recurrence (make the event one-off)" })),
   },
@@ -73,7 +74,7 @@ export const updateSchema = Type.Object(
 export const deleteSchema = Type.Object(
   {
     uid: Type.String({ description: "UID of the event to delete (deletes the whole series for recurring events)" }),
-    calendar: OptNull(Type.String({ description: "Calendar id or name the event lives in; speeds up lookup" })),
+    calendar: OptNull(Type.String({ description: "Calendar id or name the event lives in; required if multiple calendars contain this UID" })),
   },
   { additionalProperties: false },
 );

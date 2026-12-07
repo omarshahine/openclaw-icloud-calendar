@@ -60,9 +60,10 @@
     "@sinclair/typebox": "^0.34.49"
   },
   "peerDependencies": {
-    "openclaw": "^2026.6.5"
+    "openclaw": ">=2026.6.5"
   },
   "devDependencies": {
+    "@openclaw/plugin-inspector": "0.5.0",
     "@types/node": "^26.4.0",
     "openclaw": "^2026.6.5",
     "typescript": "^7.0.2",
@@ -74,8 +75,8 @@
     "test": "vitest run",
     "test:integration": "ICLOUD_INTEGRATION=1 vitest run test/integration",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "plugin:check": "npx --yes @openclaw/plugin-inspector inspect --no-openclaw",
-    "plugin:ci": "npx --yes @openclaw/plugin-inspector ci --no-openclaw --runtime --mock-sdk --allow-execute",
+    "plugin:check": "plugin-inspector inspect --no-openclaw",
+    "plugin:ci": "plugin-inspector ci --no-openclaw --runtime --mock-sdk --allow-execute",
     "prepack": "npm run build",
     "pack:check": "npm pack --dry-run"
   }

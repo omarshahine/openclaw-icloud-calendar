@@ -6,6 +6,7 @@ import type { CalDavClient } from "./client.js";
 import { CalDavError } from "../errors.js";
 import type { CalendarInfo } from "./discovery.js";
 import { NS, calendarQueryBody, childOf, okProp, textOf } from "./xml.js";
+import { getProp, parseICalendar, unescapeText } from "../ical/component.js";
 
 export interface CalendarObject {
   /** Absolute URL of the .ics resource */
@@ -66,9 +67,14 @@ export async function getObject(client: CalDavClient, calendar: CalendarInfo, hr
   return { href, etag, ics: text, calendar };
 }
 
-/** Cheap UID extraction without full parsing (first VEVENT UID). */
+/** Decode the master VEVENT identity using the same parser as event conversion. */
 export function extractUid(ics: string): string | undefined {
-  const unfolded = ics.replace(/\r?\n[ \t]/g, "");
-  const m = /^UID(?:;[^:]*)?:(.*)$/m.exec(unfolded);
-  return m ? m[1].trim() : undefined;
+  try {
+    const events = parseICalendar(ics).children.filter(c => c.name === "VEVENT");
+    const master = events.find(c => !getProp(c, "RECURRENCE-ID")) ?? events[0];
+    const uid = master && getProp(master, "UID");
+    return uid ? unescapeText(uid.value) : undefined;
+  } catch {
+    return undefined;
+  }
 }

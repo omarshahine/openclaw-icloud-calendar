@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import type { ResolvedConfig } from "../config.js";
 import type { CalendarInfo, Session } from "../caldav/discovery.js";
-import { getObject, queryByUid, queryEventsInRange, type CalendarObject } from "../caldav/query.js";
+import { extractUid, getObject, queryByUid, queryEventsInRange, type CalendarObject } from "../caldav/query.js";
 import { CalDavError, invalidInput, notFound } from "../errors.js";
 import { buildNewEvent, componentToEvent, parseEventDocument, patchEvent, resolveTimes, type Event, type EventInput } from "../ical/event.js";
 import type { Recurrence } from "../ical/rrule.js";
@@ -168,7 +168,7 @@ function toInstant(p: ReturnType<typeof parseInput>, tz: string, endOfDay: boole
 
 // ---------------------------------------------------------------------------
 
-async function locate(ctx: Context, uid: string, calendar?: string): Promise<CalendarObject> {
+async function locate(ctx: Context, uid: string, calendar?: string, unique = false): Promise<CalendarObject> {
   if (!uid || !uid.trim()) throw invalidInput("uid is required");
   const u = uid.trim();
   return withRefresh(ctx, async () => {
@@ -180,6 +180,7 @@ async function locate(ctx: Context, uid: string, calendar?: string): Promise<Cal
     }
     const cals = await allowedCalendars(ctx);
     const found = await Promise.all(cals.map((cal) => queryByUid(ctx.session.client, cal, u)));
+    if (unique && found.filter(Boolean).length > 1) throw invalidInput("Multiple calendars contain this UID; specify calendar for writes");
     const obj = found.find((o): o is CalendarObject => !!o);
     if (!obj) throw notFound(`No event with uid "${u}" in any accessible calendar`);
     return obj;
@@ -232,12 +233,15 @@ function inclusive(exclusiveEnd: { year: number; month: number; day: number }): 
 export async function handleCreate(ctx: Context, rawParams: CreateParams): Promise<{ event: Event; verification: Verification }> {
   const { calendar, ...rest } = rawParams;
   const params = normaliseInput(rest, false);
-  const cal = await resolveAllowedCalendar(ctx, calendar);
-  assertWritable(ctx, cal);
   const uid = randomUUID().toUpperCase();
   const { ics } = buildNewEvent(params, ctx.config.timezone, uid);
-  const href = `${cal.href}${uid}.ics`;
-  await withRefresh(ctx, () => ctx.session.client.put(href, ics, { ifNoneMatch: "*" }));
+  const { cal, href } = await withRefresh(ctx, async () => {
+    const cal = await resolveAllowedCalendar(ctx, calendar);
+    assertWritable(ctx, cal);
+    const href = `${cal.href}${uid}.ics`;
+    await ctx.session.client.put(href, ics, { ifNoneMatch: "*" });
+    return { cal, href };
+  });
   const stored = await getObject(ctx.session.client, cal, href);
   const event = toEvent(ctx, stored);
   return { event, verification: verify(ctx, params, undefined, event) };
@@ -260,23 +264,24 @@ export async function handleUpdate(ctx: Context, params: UpdateParams): Promise<
   for (const k of ["location", "notes", "url"] as const) if (input[k] === "") input[k] = null;
   if (Array.isArray(input.alarms) && input.alarms.length === 0) input.alarms = null;
 
-  const attempt = async (obj: CalendarObject): Promise<CalendarObject> => {
+  const attempt = async (obj: CalendarObject): Promise<Event> => {
     assertWritable(ctx, obj.calendar);
+    assertIdentity(obj, uid);
     const parsed = parseEventDocument(obj.ics);
     const current = componentToEvent(parsed, { tz: ctx.config.timezone, calendarId: obj.calendar.id, calendarName: obj.calendar.name, readOnly: false, etag: obj.etag });
     const ics = patchEvent(parsed, current, input, ctx.config.timezone);
     await ctx.session.client.put(obj.href, ics, obj.etag ? { ifMatch: obj.etag } : {});
-    return obj;
+    return current;
   };
 
-  let obj = await locate(ctx, uid, calendar ?? undefined);
-  const before = toEvent(ctx, obj);
+  let obj = await locate(ctx, uid, calendar ?? undefined, true);
+  let before: Event;
   try {
-    await attempt(obj);
+    before = await attempt(obj);
   } catch (e) {
     if (e instanceof CalDavError && e.code === "conflict") {
       obj = await getObject(ctx.session.client, obj.calendar, obj.href);
-      await attempt(obj);
+      before = await attempt(obj);
     } else throw e;
   }
   const stored = await getObject(ctx.session.client, obj.calendar, obj.href);
@@ -285,7 +290,7 @@ export async function handleUpdate(ctx: Context, params: UpdateParams): Promise<
 }
 
 export async function handleDelete(ctx: Context, params: { uid: string; calendar?: string | null }): Promise<{ deleted: true; uid: string; calendar: string; title: string }> {
-  const obj = await locate(ctx, params.uid, params.calendar ?? undefined);
+  const obj = await locate(ctx, params.uid, params.calendar ?? undefined, true);
   assertWritable(ctx, obj.calendar);
   const ev = toEvent(ctx, obj);
   try {
@@ -293,10 +298,15 @@ export async function handleDelete(ctx: Context, params: { uid: string; calendar
   } catch (e) {
     if (e instanceof CalDavError && e.code === "conflict") {
       const fresh = await getObject(ctx.session.client, obj.calendar, obj.href);
+      assertIdentity(fresh, params.uid);
       await ctx.session.client.delete(obj.href, fresh.etag ? { ifMatch: fresh.etag } : {});
     } else throw e;
   }
   return { deleted: true, uid: ev.uid, calendar: obj.calendar.name, title: ev.title };
+}
+
+function assertIdentity(obj: CalendarObject, uid: string): void {
+  if (extractUid(obj.ics) !== uid.trim()) throw new CalDavError("conflict", "The resource identity changed; refusing to mutate a different event");
 }
 
 export type { Event, EventInput, Recurrence };

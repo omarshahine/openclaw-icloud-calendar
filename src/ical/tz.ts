@@ -180,7 +180,7 @@ export function parseICalDate(value: string, params: Record<string, string>, def
   if (tzid) {
     const zone = normalizeTzid(tzid);
     if (zone && isValidTimeZone(zone)) return { kind: "datetime", date: zonedToUtc(parts, zone), tzid: zone, floating: false };
-    return { kind: "datetime", date: zonedToUtc(parts, defaultTz), tzid, floating: false };
+    return { kind: "datetime", date: zonedToUtc(parts, defaultTz), tzid: defaultTz, floating: false };
   }
   return { kind: "datetime", date: zonedToUtc(parts, defaultTz), floating: true };
 }

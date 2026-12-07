@@ -131,6 +131,7 @@ export class CalDavClient {
       }
 
       if (res.status >= 300 && res.status < 400) {
+        await discardBody(res);
         const loc = res.headers.get("location");
         if (!loc || redirects >= MAX_REDIRECTS) {
           throw new CalDavError("server_error", `Too many redirects or missing Location (status ${res.status})`, res.status);
@@ -145,6 +146,7 @@ export class CalDavClient {
       }
 
       if (res.status >= 500 && attempt === 0) {
+        await discardBody(res);
         attempt++;
         await sleep(500);
         continue;
@@ -210,6 +212,14 @@ export class CalDavClient {
     const headers: Record<string, string> = {};
     if (cond.ifMatch) headers["If-Match"] = cond.ifMatch;
     await this.request("DELETE", url, { headers });
+  }
+}
+
+async function discardBody(res: Response): Promise<void> {
+  try {
+    await res.body?.cancel();
+  } catch {
+    // Cleanup must not replace the original HTTP outcome.
   }
 }
 
