@@ -13,6 +13,7 @@ export const recurrenceSchema = Type.Object(
     until: OptNull(Type.String({ description: "Last occurrence date/time (ISO 8601). All-day rules use a date; a timed cutoff is converted to its date in the configured timezone. Mutually exclusive with count." })),
     byDay: OptNull(Type.Array(Type.String(), { description: 'Weekdays: ["MO","WE","FR"]. For MONTHLY, ordinal form like "2TU" (second Tuesday) or "-1FR" (last Friday).' })),
     byMonthDay: OptNull(Type.Array(Type.Integer(), { description: "Days of month for MONTHLY, e.g. [1, 15] or [-1] for last day" })),
+    weekStart: OptNull(Type.Union([Type.Literal("MO"), Type.Literal("TU"), Type.Literal("WE"), Type.Literal("TH"), Type.Literal("FR"), Type.Literal("SA"), Type.Literal("SU")], { description: "Week anchor for weekly recurrence intervals. Default: MO." })),
   },
   { additionalProperties: false },
 );

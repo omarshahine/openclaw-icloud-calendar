@@ -20,6 +20,8 @@ export interface Recurrence {
   /** e.g. ["MO","WE"] or ["2TU"] (ordinal weekday for MONTHLY) */
   byDay?: string[];
   byMonthDay?: number[];
+  /** Week anchor for interval-based weekly recurrence (default Monday). */
+  weekStart?: Weekday;
   /** Raw RRULE for anything we do not model */
   raw?: string;
 }
@@ -78,7 +80,8 @@ export function rruleToRecurrence(raw: string, tz: string): Recurrence {
   if (r.until) out.until = r.until.kind === "date" ? formatDateOnly(r.until.year, r.until.month, r.until.day) : formatIsoInZone(r.until.date, tz);
   if (r.byDay.length) out.byDay = r.byDay.map((b) => (b.ord ? `${b.ord}${b.day}` : b.day));
   if (r.byMonthDay.length) out.byMonthDay = r.byMonthDay;
-  if (Object.keys(r.other).length || /(?:^|;)WKST=/.test(raw)) out.raw = raw;
+  if (/(?:^|;)WKST=/.test(raw)) out.weekStart = r.weekStart;
+  if (Object.keys(r.other).length) out.raw = raw;
   return out;
 }
 
@@ -127,6 +130,10 @@ export function recurrenceToRrule(rec: Recurrence, tz: string, allDay: boolean):
     for (const n of rec.byMonthDay) if (!Number.isInteger(n) || n === 0 || n < -31 || n > 31) throw invalidInput("recurrence.byMonthDay entries must be 1..31 or -1..-31");
     parts.push(`BYMONTHDAY=${rec.byMonthDay.join(",")}`);
   }
+  if (rec.weekStart !== undefined) {
+    if (!WEEKDAYS.includes(rec.weekStart)) throw invalidInput("recurrence.weekStart must be MO, TU, WE, TH, FR, SA, or SU");
+    parts.push(`WKST=${rec.weekStart}`);
+  }
   return parts.join(";");
 }
 
@@ -162,7 +169,7 @@ function daysInMonth(y: number, m: number): number {
 }
 
 /** Yield candidate wall-clock dates (Y-M-D) for the rule, unbounded; caller stops. */
-function* candidates(rule: ParsedRule, start: LocalParts): Generator<{ year: number; month: number; day: number }> {
+function* candidates(rule: ParsedRule, start: LocalParts, rangeEnd: LocalParts): Generator<{ year: number; month: number; day: number }> {
   const s = { year: start.year, month: start.month, day: start.day };
   if (rule.freq === "DAILY") {
     let i = 0;
@@ -183,10 +190,12 @@ function* candidates(rule: ParsedRule, start: LocalParts): Generator<{ year: num
     }
   }
   if (rule.freq === "MONTHLY") {
-    for (let k = 0; ; k += rule.interval) {
+    // Empty selector intersections yield nothing, so the caller's yield guard cannot stop them.
+    for (let k = 0, months = 0; months < 100_000; k += rule.interval, months++) {
       const t = new Date(Date.UTC(s.year, s.month - 1 + k, 1));
       const y = t.getUTCFullYear();
       const m = t.getUTCMonth() + 1;
+      if (!Number.isFinite(y) || y > rangeEnd.year || (y === rangeEnd.year && m > rangeEnd.month)) return;
       const dim = daysInMonth(y, m);
       const found: number[] = [];
       if (rule.byDay.length) {
@@ -241,7 +250,7 @@ export function expandRrule(raw: string, opts: ExpandOptions): ExpansionResult {
   const out: ExpansionResult["occurrences"] = [];
   let produced = 0; // counts toward COUNT (includes occurrences before the range)
   let truncated = false;
-  const gen = candidates(rule, opts.start);
+  const gen = candidates(rule, opts.start, partsInZone(opts.rangeEnd, opts.allDay ? "UTC" : opts.tz));
   let guard = 0;
   for (const c of gen) {
     if (++guard > 100_000) break;

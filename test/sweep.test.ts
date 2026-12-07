@@ -43,7 +43,7 @@ describe("follow-up recurrence regressions", () => {
       rangeStart: new Date("2026-08-01Z"), rangeEnd: new Date("2026-10-01Z"), exdates: new Set(), cap: 10,
     });
     expect(exp.occurrences.map(o => (o as { day: number }).day)).toEqual(suffix === ";WKST=SU" ? [16, 17, 30, 31] : [16, 24, 30, 7]);
-    if (suffix) expect(rruleToRecurrence(`FREQ=WEEKLY${suffix}`, tz).raw).toBe(`FREQ=WEEKLY${suffix}`);
+    if (suffix) expect(rruleToRecurrence(`FREQ=WEEKLY${suffix}`, tz).weekStart).toBe(suffix.slice(-2));
   });
   it("intersects monthly weekday and negative month-day selectors", () => {
     const exp = expandRrule("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYMONTHDAY=-1;COUNT=3", {
@@ -51,6 +51,31 @@ describe("follow-up recurrence regressions", () => {
       rangeStart: new Date("2026-08-01Z"), rangeEnd: new Date("2027-01-01Z"), exdates: new Set(), cap: 10,
     });
     expect(exp.occurrences).toEqual([{ year: 2026, month: 8, day: 31 }, { year: 2026, month: 9, day: 30 }, { year: 2026, month: 11, day: 30 }]);
+  });
+  it("stops searching empty monthly intersections at the range boundary", () => {
+    const utc = Date.UTC;
+    let calls = 0;
+    const spy = vi.spyOn(Date, "UTC").mockImplementation((...args: Parameters<typeof Date.UTC>) => {
+      if (++calls > 500) throw new Error("Monthly search exceeded its work budget");
+      return utc(...args);
+    });
+    try {
+      const exp = expandRrule("FREQ=MONTHLY;BYDAY=1MO;BYMONTHDAY=31;COUNT=3", {
+        start: { year: 2026, month: 8, day: 1, hour: 0, minute: 0, second: 0 }, allDay: true, tz,
+        rangeStart: new Date("2026-08-01Z"), rangeEnd: new Date("2027-01-01Z"), exdates: new Set(), cap: 10,
+      });
+      expect(exp).toEqual({ occurrences: [], supported: true, truncated: false });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("keeps WKST while applying structured recurrence edits", () => {
+    const rec = rruleToRecurrence("FREQ=WEEKLY;WKST=SU;COUNT=4;BYDAY=MO", tz);
+    const edited = recurrenceToRrule({ ...rec, count: 2, byDay: ["TU"] }, tz, false);
+    expect(edited).toContain("WKST=SU");
+    expect(edited).toContain("COUNT=2");
+    expect(edited).toContain("BYDAY=TU");
+    expect(edited).not.toContain("COUNT=4");
   });
   it("decodes only VEVENT UID text, parameters and folding", () => {
     expect(extractUid(document(undefined, "", "encoded\\,uid\\;value"))).toBe("encoded,uid;value");
