@@ -375,6 +375,29 @@ describe("config", () => {
     const ref = resolveConfig({ appleId: "a@b.com", appPassword: { source: "env", provider: "env", id: "TEST_ICLOUD_PW" } });
     expect(ref.appPassword).toBe("pw");
   });
+  it("accepts a password the gateway already resolved from a SecretRef", () => {
+    // With configContracts.secretInputs the host hands the plugin the resolved string.
+    const c = resolveConfig({ appleId: "a@b.com", appPassword: "resolved-by-gateway", timezone: TZ }, {});
+    expect(c.appPassword).toBe("resolved-by-gateway");
+  });
+  it("fails closed on an unresolved store/exec SecretRef instead of falling back to the environment", () => {
+    process.env.ICLOUD_APP_PASSWORD = "env-fallback";
+    try {
+      for (const source of ["store", "exec"] as const) {
+        expect(() => resolveConfig({ appleId: "a@b.com", appPassword: { source, provider: "default", id: "ICLOUD_APP_PASSWORD" }, timezone: TZ })).toThrow(/was not resolved by the gateway/);
+      }
+    } finally {
+      delete process.env.ICLOUD_APP_PASSWORD;
+    }
+  });
+  it("declares appPassword as a secret input in the manifest", async () => {
+    const { readFileSync } = await import("node:fs");
+    const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+    expect(manifest.configContracts.secretInputs.paths).toEqual([{ path: "appPassword", expected: "string" }]);
+    const ref = manifest.configSchema.properties.appPassword.oneOf.find((s: { type: string }) => s.type === "object");
+    expect(ref.properties.source.enum).toEqual(["env", "file", "exec", "store"]);
+    expect(manifest.uiHints.appPassword.sensitive).toBe(true);
+  });
   it("follows json pointers", () => {
     expect(jsonPointer({ a: { "b/c": [1, { d: "x" }] } }, "/a/b~1c/1/d")).toBe("x");
   });
