@@ -155,7 +155,6 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
   ].flatMap(({ property, value }) => value?.kind === "datetime" && value.timezoneFallback && value.originalTzid
     ? [{ property, originalTzid: value.originalTzid, fallbackTimezone: opts.tz }]
     : []);
-  if (timezoneWarnings.length) ev.timezoneWarnings = timezoneWarnings;
   const loc = textValue(v, "LOCATION");
   if (loc) ev.location = loc;
   const notes = textValue(v, "DESCRIPTION");
@@ -173,6 +172,10 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
         for (const val of ex.value.split(",")) {
           try {
             const d = parseICalDate(val, ex.params, opts.tz);
+            if (d.kind === "datetime" && d.timezoneFallback && d.originalTzid
+              && !timezoneWarnings.some(w => w.property === "EXDATE" && w.originalTzid === d.originalTzid)) {
+              timezoneWarnings.push({ property: "EXDATE", originalTzid: d.originalTzid, fallbackTimezone: opts.tz });
+            }
             exdates.add(d.kind === "date" ? formatDateOnly(d.year, d.month, d.day) : d.date.toISOString());
           } catch {
             /* ignore malformed EXDATE */
@@ -206,6 +209,7 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
       /* ignore */
     }
   }
+  if (timezoneWarnings.length) ev.timezoneWarnings = timezoneWarnings;
   return ev;
 }
 
@@ -395,7 +399,9 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
     const originalStart = getProp(v, "DTSTART");
     const originalDate = originalStart ? parseICalDate(originalStart.value, originalStart.params, tz) : undefined;
     applyTimes(v, times);
-    if (!times.allDay && originalDate?.kind === "datetime" && times.start && times.end) {
+    // A fallback zone cannot encode instants under a custom TZID reliably.
+    // Keep the UTC endpoints from applyTimes when the original zone is unknown.
+    if (!times.allDay && originalDate?.kind === "datetime" && !originalDate.timezoneFallback && times.start && times.end) {
       if (originalDate.tzid || originalDate.floating) {
         const zone = originalDate.tzid ?? tz;
         const params: Record<string, string> = originalDate.floating ? {} : { TZID: originalDate.originalTzid ?? zone };
