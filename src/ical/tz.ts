@@ -206,7 +206,7 @@ export function normalizeTzid(tzid: string): string | undefined {
     GMT: "UTC",
     Z: "UTC",
   };
-  return WINDOWS[t];
+  return Object.hasOwn(WINDOWS, t) ? WINDOWS[t] : undefined;
 }
 
 export function toICalUtc(d: Date): string {

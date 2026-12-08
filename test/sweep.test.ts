@@ -122,6 +122,34 @@ describe("follow-up recurrence regressions", () => {
     const parsed = parseEventDocument(document());
     expect(() => patchEvent(parsed, componentToEvent(parsed, opts), { end }, tz)).toThrow(/end must be after start/);
   });
+  it("treats inherited object keys as unknown timezone identifiers", () => {
+    const parsed = parseEventDocument(document("DTSTART;TZID=constructor:20261031T090000"));
+    const current = componentToEvent(parsed, opts);
+    expect(current.timezoneWarnings?.[0].originalTzid).toBe("constructor");
+    expect(() => patchEvent(parsed, current, { start: "2026-10-31T19:00:00Z" }, tz)).toThrow(/custom time zone.*cannot edit safely/);
+  });
+  it("moves an instantaneous event without introducing an endpoint", () => {
+    const parsed = parseEventDocument(document().replace("DURATION:PT1H\r\n", ""));
+    const current = componentToEvent(parsed, opts);
+    const out = patchEvent(parsed, current, { start: "2026-10-31T19:00:00Z" }, tz);
+    const moved = parseEventDocument(out);
+    expect(moved.master.props.some(p => p.name === "DTEND" || p.name === "DURATION")).toBe(false);
+    const event = componentToEvent(moved, opts);
+    expect(new Date(event.start).toISOString()).toBe("2026-10-31T19:00:00.000Z");
+    expect(event.end).toBe(event.start);
+    for (const end of ["2026-10-31T18:00:00Z", "2026-10-31T19:00:00Z"]) {
+      expect(() => patchEvent(parseEventDocument(out), event, { end }, tz)).toThrow(/end must be after start/);
+    }
+  });
+  it("moves a Windows-alias event without an embedded definition", () => {
+    const parsed = parseEventDocument(document("DTSTART;TZID=Eastern Standard Time:20261031T090000"));
+    const out = patchEvent(parsed, componentToEvent(parsed, opts), { start: "2026-10-31T19:00:00Z" }, tz);
+    expect(out).toContain("DTSTART;TZID=Eastern Standard Time:20261031T150000");
+    expect(out).toContain("DTEND;TZID=Eastern Standard Time:20261031T160000");
+    const event = componentToEvent(parseEventDocument(out), opts);
+    expect(new Date(event.start).toISOString()).toBe("2026-10-31T19:00:00.000Z");
+    expect(new Date(event.end).toISOString()).toBe("2026-10-31T20:00:00.000Z");
+  });
   it("warns when a range expansion falls back for EXDATE zones", () => {
     const parsed = parseEventDocument(document(undefined, "EXDATE;TZID=Unknown/Zone:20261101T090000,20261102T090000"));
     const event = componentToEvent(parsed, { ...opts, range });

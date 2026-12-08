@@ -409,7 +409,11 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
   if (changesTime) {
     const originalStart = getProp(v, "DTSTART");
     const originalDate = originalStart ? parseICalDate(originalStart.value, originalStart.params, tz) : undefined;
-    const times = resolveTimes(input, tz, current);
+    const keepInstantaneous = !current.allDay && input.start !== undefined && input.end === undefined
+      && input.duration === undefined && input.allDay !== true && !getProp(v, "DTEND") && !getProp(v, "DURATION");
+    // A start-only move of an instantaneous event has no duration to inherit.
+    // Resolve the new start normally, then omit the default endpoint below.
+    const times = resolveTimes(input, tz, keepInstantaneous ? undefined : current);
     applyTimes(v, times);
     if (!times.allDay && originalDate?.kind === "datetime" && times.start && times.end) {
       if (originalDate.tzid || originalDate.floating) {
@@ -426,6 +430,7 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
         setProp(v, "DTSTART", originalStart.value, originalStart.params);
       }
     }
+    if (keepInstantaneous && !times.allDay) removeProp(v, "DTEND");
     if (times.allDay !== current.allDay) {
       // Switching all-day <-> timed invalidates per-instance overrides and RRULE date types.
       parsed.vcal.children = parsed.vcal.children.filter((c) => c === v || c.name !== "VEVENT");
