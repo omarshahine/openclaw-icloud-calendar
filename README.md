@@ -80,11 +80,12 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
   New timed events are written to iCloud in UTC; edits preserve an existing named or floating
   timezone, and all-day events use `VALUE=DATE`. Unknown server TZIDs are interpreted in the
   configured timezone and reported in `timezoneWarnings` with the original identifier and
-  fallback zone, including EXDATE fallbacks used for occurrence expansion. Time edits for
-  unknown zones or zones with embedded definitions use UTC when a new start is supplied.
-  With no new start, these edits preserve the original DTSTART, use DURATION for a new
-  duration, and write an explicit new end in UTC. This avoids relabeling calculated wall
-  times under unverified rules. Custom VTIMEZONE rules are not evaluated.
+  fallback zone, including EXDATE fallbacks used for occurrence expansion. Time edits are
+  rejected when DTSTART or DTEND uses an unknown zone or a matching embedded VTIMEZONE
+  definition: the plugin cannot verify those rules safely. Title, location, notes and other
+  non-time edits still work and preserve the original time properties and definitions.
+  Recognized zones without embedded definitions retain their local recurrence times.
+  Timed ends must be strictly after the start. Custom VTIMEZONE rules are not evaluated.
 - **Recurring events.** Queries return the series master with `recurrence` and a best-effort
   `nextOccurrences` list within the queried range (daily/weekly/monthly/yearly with the common
   BYDAY/BYMONTHDAY forms). Exotic rules are passed through in `recurrence.raw`. Updates and deletes
