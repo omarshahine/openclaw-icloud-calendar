@@ -19,6 +19,7 @@ import {
   addDays,
   formatDateOnly,
   formatIsoInZone,
+  normalizeTzid,
   parseICalDate,
   parseInput,
   partsInZone,
@@ -41,6 +42,8 @@ export interface Event {
   end: string;
   allDay: boolean;
   timezone: string;
+  /** Unknown server zones interpreted using the configured timezone. */
+  timezoneWarnings?: { property: string; originalTzid: string; fallbackTimezone: string }[];
   location?: string;
   notes?: string;
   url?: string;
@@ -147,6 +150,12 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
     timezone: opts.tz,
     readOnly: opts.readOnly,
   };
+  const timezoneWarnings = [
+    { property: "DTSTART", value: start },
+    { property: "DTEND", value: dtendProp ? end : undefined },
+  ].flatMap(({ property, value }) => value?.kind === "datetime" && value.timezoneFallback && value.originalTzid
+    ? [{ property, originalTzid: value.originalTzid, fallbackTimezone: opts.tz }]
+    : []);
   const loc = textValue(v, "LOCATION");
   if (loc) ev.location = loc;
   const notes = textValue(v, "DESCRIPTION");
@@ -164,6 +173,10 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
         for (const val of ex.value.split(",")) {
           try {
             const d = parseICalDate(val, ex.params, opts.tz);
+            if (d.kind === "datetime" && d.timezoneFallback && d.originalTzid
+              && !timezoneWarnings.some(w => w.property === "EXDATE" && w.originalTzid === d.originalTzid)) {
+              timezoneWarnings.push({ property: "EXDATE", originalTzid: d.originalTzid, fallbackTimezone: opts.tz });
+            }
             exdates.add(d.kind === "date" ? formatDateOnly(d.year, d.month, d.day) : d.date.toISOString());
           } catch {
             /* ignore malformed EXDATE */
@@ -197,6 +210,7 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
       /* ignore */
     }
   }
+  if (timezoneWarnings.length) ev.timezoneWarnings = timezoneWarnings;
   return ev;
 }
 
@@ -283,7 +297,9 @@ export function resolveTimes(input: EventInput, tz: string, existing?: Event): R
   } else {
     end = new Date(start.getTime() + 60 * 60000);
   }
-  if (end.getTime() < start.getTime()) throw invalidInput("end must not be before start");
+  if ((input.end !== undefined || input.duration !== undefined) && end.getTime() <= start.getTime()) {
+    throw invalidInput("end must be after start");
+  }
   return { allDay: false, start, end };
 }
 
@@ -377,19 +393,32 @@ export function buildNewEvent(input: EventInput, tz: string, uid: string): { ics
 /** Apply a partial update to an existing document's master VEVENT and re-serialize. */
 export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInput, tz: string): string {
   const v = parsed.master;
+  const changesTime = input.start !== undefined || input.end !== undefined || input.duration !== undefined || input.allDay !== undefined;
+  if (changesTime) {
+    // Embedded VTIMEZONE rules are not evaluated or verified against Intl.
+    for (const name of ["DTSTART", "DTEND"]) {
+      const tzid = getProp(v, name)?.params.TZID;
+      if (tzid && (!normalizeTzid(tzid) || parsed.vcal.children.some(c =>
+        c.name === "VTIMEZONE" && getProp(c, "TZID")?.value === tzid))) {
+        throw invalidInput("This event uses a custom time zone the plugin cannot edit safely. Non-time edits are still supported.");
+      }
+    }
+  }
   if (input.title !== undefined) {
     if (!input.title.trim()) throw invalidInput("title cannot be empty");
     setProp(v, "SUMMARY", escapeText(input.title.trim()));
   }
-  if (input.start !== undefined || input.end !== undefined || input.duration !== undefined || input.allDay !== undefined) {
-    const times = resolveTimes(input, tz, current);
+  if (changesTime) {
     const originalStart = getProp(v, "DTSTART");
     const originalDate = originalStart ? parseICalDate(originalStart.value, originalStart.params, tz) : undefined;
+    const keepInstantaneous = !current.allDay && input.end === undefined
+      && input.duration === undefined && input.allDay !== true && !getProp(v, "DTEND") && !getProp(v, "DURATION");
+    const times = resolveTimes(input, tz, current);
     applyTimes(v, times);
     if (!times.allDay && originalDate?.kind === "datetime" && times.start && times.end) {
       if (originalDate.tzid || originalDate.floating) {
         const zone = originalDate.tzid ?? tz;
-        const params: Record<string, string> = originalDate.floating ? {} : { TZID: zone };
+        const params: Record<string, string> = originalDate.floating ? {} : { TZID: originalDate.originalTzid ?? zone };
         const localValue = (date: Date) => {
           const p = partsInZone(date, zone);
           return `${toICalDate(p.year, p.month, p.day)}T${[p.hour, p.minute, p.second].map(n => String(n).padStart(2, "0")).join("")}`;
@@ -401,6 +430,7 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
         setProp(v, "DTSTART", originalStart.value, originalStart.params);
       }
     }
+    if (keepInstantaneous && !times.allDay) removeProp(v, "DTEND");
     if (times.allDay !== current.allDay) {
       // Switching all-day <-> timed invalidates per-instance overrides and RRULE date types.
       parsed.vcal.children = parsed.vcal.children.filter((c) => c === v || c.name !== "VEVENT");
