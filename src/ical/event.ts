@@ -395,33 +395,49 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
     setProp(v, "SUMMARY", escapeText(input.title.trim()));
   }
   if (input.start !== undefined || input.end !== undefined || input.duration !== undefined || input.allDay !== undefined) {
-    const times = resolveTimes(input, tz, current);
     const originalStart = getProp(v, "DTSTART");
     const originalDate = originalStart ? parseICalDate(originalStart.value, originalStart.params, tz) : undefined;
-    applyTimes(v, times);
-    // A fallback zone cannot encode instants under a custom TZID reliably.
-    // Keep the UTC endpoints from applyTimes when the original zone is unknown.
-    if (!times.allDay && originalDate?.kind === "datetime" && !originalDate.timezoneFallback && times.start && times.end) {
-      if (originalDate.tzid || originalDate.floating) {
-        const zone = originalDate.tzid ?? tz;
-        const params: Record<string, string> = originalDate.floating ? {} : { TZID: originalDate.originalTzid ?? zone };
-        const localValue = (date: Date) => {
-          const p = partsInZone(date, zone);
-          return `${toICalDate(p.year, p.month, p.day)}T${[p.hour, p.minute, p.second].map(n => String(n).padStart(2, "0")).join("")}`;
-        };
-        setProp(v, "DTSTART", localValue(times.start), params);
-        setProp(v, "DTEND", localValue(times.end), params);
+    const embeddedZone = originalStart?.params.TZID && parsed.vcal.children.some(c =>
+      c.name === "VTIMEZONE" && getProp(c, "TZID")?.value === originalStart.params.TZID);
+    const unverifiedZone = originalDate?.kind === "datetime" && (originalDate.timezoneFallback || embeddedZone);
+    if (unverifiedZone && input.start === undefined && input.allDay !== true) {
+      // Preserve the server-defined start instant when only the endpoint changes.
+      if (input.end !== undefined) {
+        const end = parseInput(input.end, tz, "end");
+        setProp(v, "DTEND", toICalUtc(end.kind === "date" ? dateAtMidnight(end, tz) : end.date));
+        removeProp(v, "DURATION");
+      } else if (input.duration !== undefined) {
+        if (!Number.isInteger(input.duration) || input.duration <= 0) throw invalidInput("duration must be a positive integer number of minutes");
+        removeProp(v, "DTEND");
+        setProp(v, "DURATION", `PT${input.duration}M`);
       }
-      if (times.start.getTime() === originalDate.date.getTime() && originalStart) {
-        setProp(v, "DTSTART", originalStart.value, originalStart.params);
+    } else {
+      const times = resolveTimes(input, tz, current);
+      applyTimes(v, times);
+      // Embedded rules are not evaluated, so keep explicit edits in UTC for
+      // both unknown zones and definitions that may conflict with Intl.
+      if (!times.allDay && originalDate?.kind === "datetime" && !unverifiedZone && times.start && times.end) {
+        if (originalDate.tzid || originalDate.floating) {
+          const zone = originalDate.tzid ?? tz;
+          const params: Record<string, string> = originalDate.floating ? {} : { TZID: originalDate.originalTzid ?? zone };
+          const localValue = (date: Date) => {
+            const p = partsInZone(date, zone);
+            return `${toICalDate(p.year, p.month, p.day)}T${[p.hour, p.minute, p.second].map(n => String(n).padStart(2, "0")).join("")}`;
+          };
+          setProp(v, "DTSTART", localValue(times.start), params);
+          setProp(v, "DTEND", localValue(times.end), params);
+        }
+        if (times.start.getTime() === originalDate.date.getTime() && originalStart) {
+          setProp(v, "DTSTART", originalStart.value, originalStart.params);
+        }
       }
-    }
-    if (times.allDay !== current.allDay) {
-      // Switching all-day <-> timed invalidates per-instance overrides and RRULE date types.
-      parsed.vcal.children = parsed.vcal.children.filter((c) => c === v || c.name !== "VEVENT");
-      parsed.overrides = [];
-      if (input.recurrence === undefined && current.recurrence) {
-        setProp(v, "RRULE", recurrenceToRrule(current.recurrence, tz, times.allDay));
+      if (times.allDay !== current.allDay) {
+        // Switching all-day <-> timed invalidates per-instance overrides and RRULE date types.
+        parsed.vcal.children = parsed.vcal.children.filter((c) => c === v || c.name !== "VEVENT");
+        parsed.overrides = [];
+        if (input.recurrence === undefined && current.recurrence) {
+          setProp(v, "RRULE", recurrenceToRrule(current.recurrence, tz, times.allDay));
+        }
       }
     }
   }

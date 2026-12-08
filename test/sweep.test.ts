@@ -89,17 +89,27 @@ describe("follow-up recurrence regressions", () => {
     expect(out).toContain(input.start ? "DTSTART;TZID=America/Los_Angeles:20261031T120000" : "DTSTART;TZID=America/Los_Angeles:20261031T090000");
     expect(out).toContain("DTEND;TZID=America/Los_Angeles:");
   });
-  it.each(["Eastern Standard Time", "/vendor/America/New_York"])("preserves the raw TZID and its definition on time edits: %s", (raw) => {
+  it.each(["Unknown/Zone", "Eastern Standard Time", "/vendor/America/New_York"])("keeps absolute times with conflicting embedded rules: %s", (raw) => {
     const definition = ["BEGIN:VTIMEZONE", `TZID:${raw}`, "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500", "END:STANDARD", "END:VTIMEZONE"].join("\r\n");
-    for (const input of [{ duration: 90 }, { start: "2026-10-31T12:00" }]) {
-      const parsed = parseEventDocument(document(`DTSTART;TZID=${raw}:20261031T090000`).replace("BEGIN:VEVENT", `${definition}\r\nBEGIN:VEVENT`));
-      const current = componentToEvent(parsed, opts);
-      const out = patchEvent(parsed, current, input, tz);
+    const source = document(`DTSTART;TZID=${raw}:20261031T090000`).replace("BEGIN:VEVENT", `${definition}\r\nBEGIN:VEVENT`);
+    for (const input of [{ duration: 90 }, { end: "2026-10-31T15:00:00Z" }, { start: "2026-10-31T19:00:00Z", duration: 60 }]) {
+      const parsed = parseEventDocument(source);
+      const out = patchEvent(parsed, componentToEvent(parsed, opts), input, tz);
+      const master = parseEventDocument(out).master;
+      const start = master.props.find(p => p.name === "DTSTART")!;
+      // Evaluate the synthetic fixed -05:00 definition independently of the parser fallback.
+      const instant = start.params.TZID
+        ? `${start.value.slice(0, 4)}-${start.value.slice(4, 6)}-${start.value.slice(6, 8)}T${start.value.slice(9, 11)}:${start.value.slice(11, 13)}:${start.value.slice(13, 15)}-05:00`
+        : `${start.value.slice(0, 4)}-${start.value.slice(4, 6)}-${start.value.slice(6, 8)}T${start.value.slice(9, 11)}:${start.value.slice(11, 13)}:${start.value.slice(13, 15)}Z`;
+      expect(new Date(instant).toISOString()).toBe(input.start ? "2026-10-31T19:00:00.000Z" : "2026-10-31T14:00:00.000Z");
       expect(out).toContain(definition);
-      expect(out).toContain(`DTSTART;TZID=${raw}:`);
-      expect(out).toContain(`DTEND;TZID=${raw}:`);
-      const edited = componentToEvent(parseEventDocument(out), opts);
-      expect(new Date(edited.end).getTime() - new Date(edited.start).getTime()).toBe((input.duration ?? 60) * 60000);
+      if (!input.start && input.duration) {
+        expect(out).toContain("DURATION:PT90M");
+        expect(master.props.some(p => p.name === "DTEND")).toBe(false);
+        expect(new Date(new Date(instant).getTime() + 90 * 60000).toISOString()).toBe("2026-10-31T15:30:00.000Z");
+      } else {
+        expect(out).toContain(input.start ? "DTEND:20261031T200000Z" : "DTEND:20261031T150000Z");
+      }
     }
   });
   it("writes custom-zone absolute edits in UTC without relabeling fallback wall time", () => {
