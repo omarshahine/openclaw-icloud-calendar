@@ -297,7 +297,9 @@ export function resolveTimes(input: EventInput, tz: string, existing?: Event): R
   } else {
     end = new Date(start.getTime() + 60 * 60000);
   }
-  if (end.getTime() <= start.getTime()) throw invalidInput("end must be after start");
+  if ((input.end !== undefined || input.duration !== undefined) && end.getTime() <= start.getTime()) {
+    throw invalidInput("end must be after start");
+  }
   return { allDay: false, start, end };
 }
 
@@ -409,11 +411,9 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
   if (changesTime) {
     const originalStart = getProp(v, "DTSTART");
     const originalDate = originalStart ? parseICalDate(originalStart.value, originalStart.params, tz) : undefined;
-    const keepInstantaneous = !current.allDay && input.start !== undefined && input.end === undefined
+    const keepInstantaneous = !current.allDay && input.end === undefined
       && input.duration === undefined && input.allDay !== true && !getProp(v, "DTEND") && !getProp(v, "DURATION");
-    // A start-only move of an instantaneous event has no duration to inherit.
-    // Resolve the new start normally, then omit the default endpoint below.
-    const times = resolveTimes(input, tz, keepInstantaneous ? undefined : current);
+    const times = resolveTimes(input, tz, current);
     applyTimes(v, times);
     if (!times.allDay && originalDate?.kind === "datetime" && times.start && times.end) {
       if (originalDate.tzid || originalDate.floating) {

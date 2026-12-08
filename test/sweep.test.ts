@@ -180,6 +180,26 @@ describe("follow-up recurrence regressions", () => {
 });
 
 describe("follow-up write regressions", () => {
+  it.each([
+    { start: "2026-10-31T19:00:00Z" },
+    { title: "Renamed", allDay: false },
+  ])("updates instantaneous events and verifies their stored zero duration: %j", async (input) => {
+    const { fake, ctx } = setup();
+    const href = fake.seed("/test/cal/", "synthetic.ics", document().replace("DURATION:PT1H\r\n", ""));
+    const result = await handleUpdate(ctx, { uid: "synthetic", calendar: "Test", ...input });
+    expect(result.verification?.allFieldsMatch).toBe(true);
+    expect(result.event.end).toBe(result.event.start);
+    expect(new Date(result.event.start).toISOString()).toBe(input.start ? "2026-10-31T19:00:00.000Z" : "2026-10-31T16:00:00.000Z");
+    if (input.title) expect(result.event.title).toBe("Renamed");
+    const stored = parseEventDocument(fake.objects.get(href)!.ics);
+    expect(stored.master.props.some(p => p.name === "DTEND" || p.name === "DURATION")).toBe(false);
+    expect(fake.log.filter(l => l.method === "PUT")).toHaveLength(1);
+    for (const end of [result.event.start, "2026-10-31T00:00:00Z"]) {
+      await expect(handleUpdate(ctx, { uid: "synthetic", calendar: "Test", end })).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    expect(fake.log.filter(l => l.method === "PUT")).toHaveLength(1);
+  });
+
   it.each([false, true])("resolves create after discovery move and checks writability %s", async (readOnly) => {
     const { fake, ctx } = setup();
     await ctx.session.getCalendars();
