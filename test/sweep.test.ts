@@ -9,6 +9,7 @@ import { Session } from "../src/caldav/discovery.js";
 import { componentToEvent, parseEventDocument, patchEvent } from "../src/ical/event.js";
 import { expandRrule, recurrenceToRrule, rruleToRecurrence } from "../src/ical/rrule.js";
 import { handleCreate, handleDelete, handleUpdate, type Context } from "../src/tools/handlers.js";
+import { markEvent } from "../src/sanitize.js";
 import { FakeICloud } from "./helpers/fake-icloud.js";
 
 const tz = "America/Los_Angeles";
@@ -87,6 +88,30 @@ describe("follow-up recurrence regressions", () => {
     const out = patchEvent(parsed, componentToEvent(parsed, opts), input, tz);
     expect(out).toContain(input.start ? "DTSTART;TZID=America/Los_Angeles:20261031T120000" : "DTSTART;TZID=America/Los_Angeles:20261031T090000");
     expect(out).toContain("DTEND;TZID=America/Los_Angeles:");
+  });
+  it.each(["Unknown/Zone", "Eastern Standard Time", "/vendor/America/New_York"])("preserves the raw TZID and its definition on time edits: %s", (raw) => {
+    const definition = ["BEGIN:VTIMEZONE", `TZID:${raw}`, "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500", "END:STANDARD", "END:VTIMEZONE"].join("\r\n");
+    for (const input of [{ duration: 90 }, { start: "2026-10-31T12:00" }]) {
+      const parsed = parseEventDocument(document(`DTSTART;TZID=${raw}:20261031T090000`).replace("BEGIN:VEVENT", `${definition}\r\nBEGIN:VEVENT`));
+      const current = componentToEvent(parsed, opts);
+      const out = patchEvent(parsed, current, input, tz);
+      expect(out).toContain(definition);
+      expect(out).toContain(`DTSTART;TZID=${raw}:`);
+      expect(out).toContain(`DTEND;TZID=${raw}:`);
+      const edited = componentToEvent(parseEventDocument(out), opts);
+      expect(new Date(edited.end).getTime() - new Date(edited.start).getTime()).toBe((input.duration ?? 60) * 60000);
+    }
+  });
+  it("reports unknown start and end zones without losing their identifiers", () => {
+    const parsed = parseEventDocument(document("DTSTART;TZID=Unknown/Start:20261031T090000")
+      .replace("DURATION:PT1H", "DTEND;TZID=Unknown/End:20261031T100000"));
+    const event = componentToEvent(parsed, opts);
+    expect(markEvent(event).timezoneWarnings?.[0].originalTzid).toContain("UNTRUSTED_CALENDAR_DATA_");
+    expect(event.timezoneWarnings).toEqual([
+      { property: "DTSTART", originalTzid: "Unknown/Start", fallbackTimezone: tz },
+      { property: "DTEND", originalTzid: "Unknown/End", fallbackTimezone: tz },
+    ]);
+    expect(componentToEvent(parseEventDocument(document()), opts).timezoneWarnings).toBeUndefined();
   });
   it("removes detached instances only when clearing recurrence", () => {
     const ics = document().replace("END:VCALENDAR", "BEGIN:VEVENT\r\nUID:synthetic\r\nRECURRENCE-ID:20261101T160000Z\r\nDTSTART:20261101T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR");

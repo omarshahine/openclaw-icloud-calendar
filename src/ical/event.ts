@@ -41,6 +41,8 @@ export interface Event {
   end: string;
   allDay: boolean;
   timezone: string;
+  /** Unknown server zones interpreted using the configured timezone. */
+  timezoneWarnings?: { property: string; originalTzid: string; fallbackTimezone: string }[];
   location?: string;
   notes?: string;
   url?: string;
@@ -147,6 +149,13 @@ export function componentToEvent(parsed: ParsedEvent, opts: ToEventOptions): Eve
     timezone: opts.tz,
     readOnly: opts.readOnly,
   };
+  const timezoneWarnings = [
+    { property: "DTSTART", value: start },
+    { property: "DTEND", value: dtendProp ? end : undefined },
+  ].flatMap(({ property, value }) => value?.kind === "datetime" && value.timezoneFallback && value.originalTzid
+    ? [{ property, originalTzid: value.originalTzid, fallbackTimezone: opts.tz }]
+    : []);
+  if (timezoneWarnings.length) ev.timezoneWarnings = timezoneWarnings;
   const loc = textValue(v, "LOCATION");
   if (loc) ev.location = loc;
   const notes = textValue(v, "DESCRIPTION");
@@ -389,7 +398,7 @@ export function patchEvent(parsed: ParsedEvent, current: Event, input: EventInpu
     if (!times.allDay && originalDate?.kind === "datetime" && times.start && times.end) {
       if (originalDate.tzid || originalDate.floating) {
         const zone = originalDate.tzid ?? tz;
-        const params: Record<string, string> = originalDate.floating ? {} : { TZID: zone };
+        const params: Record<string, string> = originalDate.floating ? {} : { TZID: originalDate.originalTzid ?? zone };
         const localValue = (date: Date) => {
           const p = partsInZone(date, zone);
           return `${toICalDate(p.year, p.month, p.day)}T${[p.hour, p.minute, p.second].map(n => String(n).padStart(2, "0")).join("")}`;

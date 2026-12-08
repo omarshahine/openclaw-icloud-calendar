@@ -146,14 +146,14 @@ function validateYmd(y: number, m: number, d: number, field: string, raw: string
 
 export type ICalDateValue =
   | { kind: "date"; year: number; month: number; day: number }
-  | { kind: "datetime"; date: Date; tzid?: string; floating: boolean };
+  | { kind: "datetime"; date: Date; tzid?: string; originalTzid?: string; timezoneFallback?: boolean; floating: boolean };
 
 const ICAL_DATE_RE = /^(\d{4})(\d{2})(\d{2})$/;
 const ICAL_DT_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/;
 
 /**
  * Parse a DTSTART/DTEND/etc value. Floating times (no TZID, no Z) are
- * interpreted in `defaultTz`. Unknown TZIDs fall back to `defaultTz`.
+ * interpreted in `defaultTz`. Unknown TZIDs fall back to `defaultTz`, retaining the raw ID and a fallback flag.
  */
 export function parseICalDate(value: string, params: Record<string, string>, defaultTz: string): ICalDateValue {
   const v = value.trim();
@@ -179,8 +179,8 @@ export function parseICalDate(value: string, params: Record<string, string>, def
   const tzid = params.TZID;
   if (tzid) {
     const zone = normalizeTzid(tzid);
-    if (zone && isValidTimeZone(zone)) return { kind: "datetime", date: zonedToUtc(parts, zone), tzid: zone, floating: false };
-    return { kind: "datetime", date: zonedToUtc(parts, defaultTz), tzid: defaultTz, floating: false };
+    if (zone && isValidTimeZone(zone)) return { kind: "datetime", date: zonedToUtc(parts, zone), tzid: zone, originalTzid: tzid, floating: false };
+    return { kind: "datetime", date: zonedToUtc(parts, defaultTz), tzid: defaultTz, originalTzid: tzid, timezoneFallback: true, floating: false };
   }
   return { kind: "datetime", date: zonedToUtc(parts, defaultTz), floating: true };
 }
