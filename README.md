@@ -59,7 +59,7 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    }
    ```
 
-   `appPassword` is declared as a secret input (`configContracts.secretInputs`), so the gateway
+   OpenClaw 2026.12.4 or newer is required. `appPassword` is declared as a secret input (`configContracts.secretInputs`), so the gateway
    resolves any SecretRef source (`store`, `exec`, `file`, `env`) through its own secrets runtime,
    redacts the field in Settings and includes it in `openclaw secrets audit`. `file` and `exec`
    refs need a matching `secrets.providers` entry, as for every other OpenClaw credential.
@@ -68,8 +68,30 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    variables of the gateway are readable by commands the agent runs, and plaintext config is
    readable by the agent.
 
-   Without any config, the plugin falls back to `ICLOUD_APPLE_ID` and `ICLOUD_APP_PASSWORD`
-   environment variables.
+   **Migrating existing SecretRefs:** Before upgrading, change an old env ref with
+   `provider: "env"` to `provider: "default"` (or configure an explicit env provider
+   under `secrets.providers`). For an existing file ref with `provider: "secrets"`,
+   add the following provider to the existing `secrets.providers` map without
+   replacing other entries:
+
+   ```json5
+   {
+     secrets: {
+       providers: {
+         secrets: { source: "file", path: "~/.openclaw/secrets.json", mode: "json" }
+       }
+     }
+   }
+   ```
+
+   Keep the file private, and its existing absolute JSON pointer ID (for example
+   `/icloud/appPassword`). Run `openclaw secrets audit`, then reload secrets. A
+   missing or unavailable credential is isolated to the plugin; invalid provider
+   policies can still prevent gateway startup. The plugin will not resolve an
+   unresolved ref independently or silently use another password.
+   When `appPassword` is omitted entirely, the legacy `ICLOUD_APP_PASSWORD`
+   environment fallback still works; `appleId` can fall back to `ICLOUD_APPLE_ID`.
+
 
 ## Configuration
 

@@ -115,7 +115,8 @@
       "paths": [
         {
           "path": "appPassword",
-          "expected": "string"
+          "expected": "string",
+          "ownerKind": "capability"
         }
       ]
     }
