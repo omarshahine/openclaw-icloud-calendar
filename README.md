@@ -94,7 +94,9 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    it discards the cached client when credentials change or become unavailable.
    When `appPassword` is omitted entirely, the legacy `ICLOUD_APP_PASSWORD`
    environment fallback still works; remove an empty `appPassword` key rather
-   than leaving it blank. `appleId` can fall back to `ICLOUD_APPLE_ID`.
+   than leaving it blank. `appleId` can fall back to `ICLOUD_APPLE_ID`. If the
+   plugin had an explicit password in this running instance, reload the plugin
+   after removing it before intentionally returning to the legacy fallback.
 
 
 ## Configuration

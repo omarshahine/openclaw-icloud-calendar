@@ -120,6 +120,27 @@ describe("plugin entry", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("allows legacy env-only activation without an entry but fails closed after an explicit password is removed", async () => {
+    const fake = new FakeICloud([{ path: "/1234/calendars/home/", name: "Fixture" }]);
+    vi.stubGlobal("fetch", fake.fetch);
+    vi.stubEnv("ICLOUD_APPLE_ID", fake.username);
+    vi.stubEnv("ICLOUD_APP_PASSWORD", fake.password);
+    const a = fakeApi({});
+    a.setEnabled(true, undefined);
+    try {
+      (plugin as unknown as { register: (api: unknown) => void }).register(a.api);
+      const tool = () => a.tools[0].execute("1", {});
+      expect(JSON.parse((await tool()).content[0].text).calendars).toHaveLength(1);
+      a.setEnabled(true, true);
+      a.update({ appleId: fake.username, appPassword: fake.password });
+      expect(JSON.parse((await tool()).content[0].text).calendars).toHaveLength(1);
+      const previous = fake.log.length;
+      a.setEnabled(true, undefined);
+      expect(JSON.parse((await tool()).content[0].text).error.code).toBe("not_configured");
+      expect(fake.log).toHaveLength(previous);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
   it("returns a structured not_configured error instead of throwing", async () => {
     const a = fakeApi({});
     delete process.env.ICLOUD_APPLE_ID;
