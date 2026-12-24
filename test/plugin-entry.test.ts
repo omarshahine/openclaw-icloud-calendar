@@ -9,16 +9,19 @@ function fakeApi(config: Record<string, unknown>) {
   const tools: { name: string; execute: (id: string, p: Record<string, unknown>) => Promise<{ content: { text: string }[] }> }[] = [];
   const logs: string[] = [];
   let currentConfig = config;
+  let pluginsEnabled = true;
+  let entryEnabled: boolean | undefined = true;
   return {
     api: {
       pluginConfig: config,
-      runtime: { config: { current: () => ({ plugins: { entries: { "openclaw-icloud-calendar": { enabled: true, config: currentConfig } } } }) } },
+      runtime: { config: { current: () => ({ plugins: { enabled: pluginsEnabled, entries: entryEnabled === undefined ? {} : { "openclaw-icloud-calendar": { enabled: entryEnabled, config: currentConfig } } } }) } },
       logger: { info: (m: string) => logs.push(m), warn: (m: string) => logs.push(m) },
       registerTool: (t: (typeof tools)[number]) => tools.push(t),
     },
     tools,
     logs,
     update: (next: Record<string, unknown>) => { currentConfig = next; },
+    setEnabled: (plugins: boolean, entry: boolean | undefined) => { pluginsEnabled = plugins; entryEnabled = entry; },
   };
 }
 
@@ -82,6 +85,9 @@ describe("plugin entry", () => {
         const calls = fake.log.slice(previous);
         expect(calls.length).toBeGreaterThan(0);
         expect(calls.every(call => call.headers.authorization === "Basic " + Buffer.from(`${fake.username}:${password}`).toString("base64"))).toBe(true);
+        const afterDiscovery = fake.log.length;
+        expect(JSON.parse((await tool()).content[0].text).calendars).toHaveLength(1);
+        expect(fake.log).toHaveLength(afterDiscovery); // unchanged config reuses discovery
       }
       const previous = fake.log.length;
       // Even an apparently resolved value must not bypass the host's availability policy.
@@ -97,6 +103,23 @@ describe("plugin entry", () => {
     }
   });
 
+  it("does not use cached credentials when plugin or entry is disabled or removed", async () => {
+    const fake = new FakeICloud([{ path: "/1234/calendars/home/", name: "Fixture" }]);
+    const a = fakeApi({ appleId: fake.username, appPassword: fake.password });
+    vi.stubGlobal("fetch", fake.fetch);
+    try {
+      (plugin as unknown as { register: (api: unknown) => void }).register(a.api);
+      const tool = () => a.tools[0].execute("1", {});
+      expect(JSON.parse((await tool()).content[0].text).calendars).toHaveLength(1);
+      const previous = fake.log.length;
+      for (const [plugins, entry] of [[false, true], [true, false], [true, undefined]] as const) {
+        a.setEnabled(plugins, entry);
+        expect(JSON.parse((await tool()).content[0].text).error.code).toBe("not_configured");
+      }
+      expect(fake.log).toHaveLength(previous);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("returns a structured not_configured error instead of throwing", async () => {
     const a = fakeApi({});
     delete process.env.ICLOUD_APPLE_ID;
@@ -107,5 +130,6 @@ describe("plugin entry", () => {
     expect(parsed.success).toBe(false);
     expect(parsed.error.code).toBe("not_configured");
     expect(parsed.error.message).toMatch(/not configured|configure/);
+    expect(a.logs.some((l) => l.includes("not configured"))).toBe(true);
   });
 });

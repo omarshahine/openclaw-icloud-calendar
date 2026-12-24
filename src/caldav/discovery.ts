@@ -114,7 +114,7 @@ function emptyNode(): XmlNode {
 }
 
 // ---------------------------------------------------------------------------
-// Session: caches discovery results for the lifetime of the plugin
+// Session: caches discovery for an unchanged, available plugin configuration
 // ---------------------------------------------------------------------------
 
 export class Session {
