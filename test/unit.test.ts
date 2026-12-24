@@ -385,6 +385,7 @@ describe("config", () => {
     }
     expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "${TEST_ICLOUD_PW}" }, env)).toThrow(/was not resolved by the gateway/);
     expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "$TEST_ICLOUD_PW" }, env)).toThrow(/was not resolved by the gateway/);
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "${lower_case}" }, env)).toThrow(/uppercase env name/);
     expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "" }, env)).toThrow(/appPassword is blank/);
   });
   it("declares appPassword as a secret input in the manifest", async () => {

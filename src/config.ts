@@ -55,7 +55,11 @@ function resolvePassword(value: string | SecretRef | undefined, env: NodeJS.Proc
   }
   // The gateway handles interpolation as a SecretInput too. An unresolved
   // template must not become a literal password or fall back to another key.
-  if (/^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Z][A-Z0-9_]{0,127})$/.test(value.trim())) {
+  const interpolation = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Z][A-Z0-9_]*))$/.exec(value.trim());
+  if (interpolation) {
+    if (!/^[A-Z][A-Z0-9_]{0,127}$/.test(interpolation[1] ?? interpolation[2])) {
+      throw new CalDavError("not_configured", "appPassword environment reference needs an uppercase env name supported by OpenClaw.");
+    }
     throw new CalDavError("not_configured", "appPassword environment reference was not resolved by the gateway; check `openclaw secrets audit` and reload secrets.");
   }
   if (!value.trim()) {

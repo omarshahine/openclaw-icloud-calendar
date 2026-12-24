@@ -66,7 +66,8 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
 
    `"${ICLOUD_APP_PASSWORD}"` and plain strings also work but are discouraged: environment
    variables of the gateway are readable by commands the agent runs, and plaintext config is
-   readable by the agent.
+   readable by the agent. Use uppercase environment-variable names as required
+   by the gateway.
 
    **Migrating existing SecretRefs:** Before upgrading, change an old env ref with
    `provider: "env"` to `provider: "default"` (or configure an explicit env provider
@@ -88,7 +89,9 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    `/icloud/appPassword`). Run `openclaw secrets audit`, then reload secrets. A
    missing or unavailable credential is isolated to the plugin; invalid provider
    policies or unmigrated provider aliases can still prevent gateway startup. The plugin will not resolve an
-   unresolved ref independently or silently use another password.
+   unresolved ref independently or silently use another password. A later
+   tool call reads the current gateway configuration after secrets reload;
+   it never retains the old client credential.
    When `appPassword` is omitted entirely, the legacy `ICLOUD_APP_PASSWORD`
    environment fallback still works; remove an empty `appPassword` key rather
    than leaving it blank. `appleId` can fall back to `ICLOUD_APPLE_ID`.

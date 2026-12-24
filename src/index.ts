@@ -7,6 +7,7 @@
  */
 
 import { definePluginEntry, type OpenClawPluginDefinition } from "openclaw/plugin-sdk/plugin-entry";
+import { assertPluginCapabilitySecretAvailable } from "openclaw/plugin-sdk/secret-input-runtime";
 import type { Static } from "@sinclair/typebox";
 import { CalDavClient } from "./caldav/client.js";
 import { Session } from "./caldav/discovery.js";
@@ -45,33 +46,27 @@ const pluginEntry: OpenClawPluginDefinition = definePluginEntry({
   description: "Read and write Apple iCloud Calendar over CalDAV using an Apple ID and app-specific password",
 
   register(api) {
-    const raw = api.pluginConfig as RawPluginConfig | undefined;
+    const readOnlyFromConfig = (api.pluginConfig as RawPluginConfig | undefined)?.readOnly === true;
     const log = api.logger;
 
-    // Resolve config lazily on first use so a misconfigured plugin still
-    // loads and reports a clear error from the tool instead of failing the
-    // whole gateway. Once resolved, the client/session are cached; secrets
-    // are held only in this closure.
-    let ctx: Context | null = null;
-    let configError: string | null = null;
-    let readOnlyFromConfig = raw?.readOnly === true;
-
+    // The registration config is a snapshot. Read the current host config for
+    // every request and never cache a resolved credential or an unavailable
+    // error across secrets.reload. The host owns all SecretRef resolution.
     async function getContext(): Promise<Context> {
-      if (ctx) return ctx;
-      if (configError) throw new CalDavError("not_configured", configError);
-      let config: ResolvedConfig;
-      try {
-        config = resolveConfig(raw);
-      } catch (e) {
-        configError = e instanceof Error ? e.message : String(e);
-        log?.warn?.(`icloud-calendar: not configured: ${configError}`);
-        throw e;
+      const snapshot = api.runtime.config.current();
+      const entry = snapshot.plugins?.entries?.["openclaw-icloud-calendar"];
+      if (snapshot.plugins?.enabled === false || !entry || entry.enabled === false) {
+        throw new CalDavError("not_configured", "iCloud Calendar plugin is disabled or no longer configured");
       }
-      readOnlyFromConfig = config.readOnly;
+      try {
+        assertPluginCapabilitySecretAvailable("plugins.entries.openclaw-icloud-calendar.config.appPassword");
+      } catch {
+        // Fail closed even if the registration snapshot had a valid credential.
+        throw new CalDavError("not_configured", "appPassword is unavailable; check `openclaw secrets audit` and reload secrets.");
+      }
+      const config = resolveConfig(entry.config as RawPluginConfig | undefined);
       const client = new CalDavClient({ serverUrl: config.serverUrl, username: config.appleId, password: config.appPassword });
-      ctx = { session: new Session(client), config };
-      log?.info?.(`icloud-calendar: connected as ${config.appleId} (${config.timezone}${config.readOnly ? ", read-only" : ""})`);
-      return ctx;
+      return { session: new Session(client), config };
     }
 
     api.registerTool({

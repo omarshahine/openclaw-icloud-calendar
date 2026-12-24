@@ -26,6 +26,7 @@ function toolsFor() {
   const tools = new Map<string, Tool>();
   (plugin as unknown as { register: (api: unknown) => void }).register({
     pluginConfig: { appleId: "fixture@example.invalid", appPassword: "fixture", timezone: "UTC" },
+    runtime: { config: { current: () => ({ plugins: { entries: { "openclaw-icloud-calendar": { enabled: true, config: { appleId: "fixture@example.invalid", appPassword: "fixture", timezone: "UTC" } } } } }) } },
     logger: { info() {}, warn() {} }, registerTool: (tool: Tool) => tools.set(tool.name, tool),
   });
   return tools;
