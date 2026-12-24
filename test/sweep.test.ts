@@ -9,6 +9,7 @@ import { Session } from "../src/caldav/discovery.js";
 import { componentToEvent, parseEventDocument, patchEvent } from "../src/ical/event.js";
 import { expandRrule, recurrenceToRrule, rruleToRecurrence } from "../src/ical/rrule.js";
 import { handleCreate, handleDelete, handleUpdate, type Context } from "../src/tools/handlers.js";
+import { markEvent } from "../src/sanitize.js";
 import { FakeICloud } from "./helpers/fake-icloud.js";
 
 const tz = "America/Los_Angeles";
@@ -88,6 +89,86 @@ describe("follow-up recurrence regressions", () => {
     expect(out).toContain(input.start ? "DTSTART;TZID=America/Los_Angeles:20261031T120000" : "DTSTART;TZID=America/Los_Angeles:20261031T090000");
     expect(out).toContain("DTEND;TZID=America/Los_Angeles:");
   });
+  it.each(["Unknown/Zone", "Eastern Standard Time", "America/Los_Angeles"])("rejects custom-zone time edits without mutation: %s", (raw) => {
+    const definition = ["BEGIN:VTIMEZONE", `TZID:${raw}`, "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500", "END:STANDARD", "END:VTIMEZONE"].join("\r\n");
+    const source = document(`DTSTART;TZID=${raw}:20261031T090000`).replace("DURATION:PT1H", `DTEND;TZID=${raw}:20261031T100000`).replace("BEGIN:VEVENT", `${definition}\r\nBEGIN:VEVENT`);
+    for (const input of [{ duration: 90 }, { end: "2026-10-31T13:00:00Z" }, { start: "2026-10-31T19:00:00Z" }, { allDay: true }]) {
+      const parsed = parseEventDocument(source);
+      const before = structuredClone(parsed);
+      expect(() => patchEvent(parsed, componentToEvent(parsed, opts), { title: "Changed", ...input }, tz)).toThrow(/custom time zone.*cannot edit safely/);
+      expect(parsed).toEqual(before);
+    }
+    const parsed = parseEventDocument(source);
+    const out = patchEvent(parsed, componentToEvent(parsed, opts), { title: "Changed", notes: "Updated" }, tz);
+    expect(out).toContain(`DTSTART;TZID=${raw}:20261031T090000`);
+    expect(out).toContain(`DTEND;TZID=${raw}:20261031T100000`);
+    expect(out).toContain(definition);
+    expect(out).toContain("SUMMARY:Changed");
+  });
+  it("rejects unknown zones without embedded definitions and custom end zones", () => {
+    for (const source of [document("DTSTART;TZID=Unknown/Zone:20261031T090000"), document().replace("DURATION:PT1H", "DTEND;TZID=Unknown/Zone:20261031T100000")]) {
+      const parsed = parseEventDocument(source);
+      expect(() => patchEvent(parsed, componentToEvent(parsed, opts), { duration: 90 }, tz)).toThrow(/custom time zone.*cannot edit safely/);
+    }
+  });
+  it("keeps a verified recurring zone at local noon across DST after a move", () => {
+    const parsed = parseEventDocument(document());
+    const out = patchEvent(parsed, componentToEvent(parsed, opts), { start: "2026-10-31T12:00", duration: 60 }, tz);
+    const event = componentToEvent(parseEventDocument(out), { ...opts, range });
+    expect(event.nextOccurrences).toEqual(["2026-10-31T12:00:00-07:00", "2026-11-01T12:00:00-08:00", "2026-11-02T12:00:00-08:00"]);
+    expect(new Date(event.start).toISOString()).toBe("2026-10-31T19:00:00.000Z");
+  });
+  it.each(["2026-10-31T08:00", "2026-10-31T09:00"])("rejects a verified-zone end at or before start: %s", (end) => {
+    const parsed = parseEventDocument(document());
+    expect(() => patchEvent(parsed, componentToEvent(parsed, opts), { end }, tz)).toThrow(/end must be after start/);
+  });
+  it("treats inherited object keys as unknown timezone identifiers", () => {
+    const parsed = parseEventDocument(document("DTSTART;TZID=constructor:20261031T090000"));
+    const current = componentToEvent(parsed, opts);
+    expect(current.timezoneWarnings?.[0].originalTzid).toBe("constructor");
+    expect(() => patchEvent(parsed, current, { start: "2026-10-31T19:00:00Z" }, tz)).toThrow(/custom time zone.*cannot edit safely/);
+  });
+  it("moves an instantaneous event without introducing an endpoint", () => {
+    const parsed = parseEventDocument(document().replace("DURATION:PT1H\r\n", ""));
+    const current = componentToEvent(parsed, opts);
+    const out = patchEvent(parsed, current, { start: "2026-10-31T19:00:00Z" }, tz);
+    const moved = parseEventDocument(out);
+    expect(moved.master.props.some(p => p.name === "DTEND" || p.name === "DURATION")).toBe(false);
+    const event = componentToEvent(moved, opts);
+    expect(new Date(event.start).toISOString()).toBe("2026-10-31T19:00:00.000Z");
+    expect(event.end).toBe(event.start);
+    for (const end of ["2026-10-31T18:00:00Z", "2026-10-31T19:00:00Z"]) {
+      expect(() => patchEvent(parseEventDocument(out), event, { end }, tz)).toThrow(/end must be after start/);
+    }
+  });
+  it("moves a Windows-alias event without an embedded definition", () => {
+    const parsed = parseEventDocument(document("DTSTART;TZID=Eastern Standard Time:20261031T090000"));
+    const out = patchEvent(parsed, componentToEvent(parsed, opts), { start: "2026-10-31T19:00:00Z" }, tz);
+    expect(out).toContain("DTSTART;TZID=Eastern Standard Time:20261031T150000");
+    expect(out).toContain("DTEND;TZID=Eastern Standard Time:20261031T160000");
+    const event = componentToEvent(parseEventDocument(out), opts);
+    expect(new Date(event.start).toISOString()).toBe("2026-10-31T19:00:00.000Z");
+    expect(new Date(event.end).toISOString()).toBe("2026-10-31T20:00:00.000Z");
+  });
+  it("warns when a range expansion falls back for EXDATE zones", () => {
+    const parsed = parseEventDocument(document(undefined, "EXDATE;TZID=Unknown/Zone:20261101T090000,20261102T090000"));
+    const event = componentToEvent(parsed, { ...opts, range });
+    expect(event.timezoneWarnings).toEqual([
+      { property: "EXDATE", originalTzid: "Unknown/Zone", fallbackTimezone: tz },
+    ]);
+    expect(event.nextOccurrences).toEqual(["2026-10-31T09:00:00-07:00"]);
+  });
+  it("reports unknown start and end zones without losing their identifiers", () => {
+    const parsed = parseEventDocument(document("DTSTART;TZID=Unknown/Start:20261031T090000")
+      .replace("DURATION:PT1H", "DTEND;TZID=Unknown/End:20261031T100000"));
+    const event = componentToEvent(parsed, opts);
+    expect(markEvent(event).timezoneWarnings?.[0].originalTzid).toContain("UNTRUSTED_CALENDAR_DATA_");
+    expect(event.timezoneWarnings).toEqual([
+      { property: "DTSTART", originalTzid: "Unknown/Start", fallbackTimezone: tz },
+      { property: "DTEND", originalTzid: "Unknown/End", fallbackTimezone: tz },
+    ]);
+    expect(componentToEvent(parseEventDocument(document()), opts).timezoneWarnings).toBeUndefined();
+  });
   it("removes detached instances only when clearing recurrence", () => {
     const ics = document().replace("END:VCALENDAR", "BEGIN:VEVENT\r\nUID:synthetic\r\nRECURRENCE-ID:20261101T160000Z\r\nDTSTART:20261101T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR");
     for (const clear of [false, true]) {
@@ -99,6 +180,26 @@ describe("follow-up recurrence regressions", () => {
 });
 
 describe("follow-up write regressions", () => {
+  it.each([
+    { start: "2026-10-31T19:00:00Z" },
+    { title: "Renamed", allDay: false },
+  ])("updates instantaneous events and verifies their stored zero duration: %j", async (input) => {
+    const { fake, ctx } = setup();
+    const href = fake.seed("/test/cal/", "synthetic.ics", document().replace("DURATION:PT1H\r\n", ""));
+    const result = await handleUpdate(ctx, { uid: "synthetic", calendar: "Test", ...input });
+    expect(result.verification?.allFieldsMatch).toBe(true);
+    expect(result.event.end).toBe(result.event.start);
+    expect(new Date(result.event.start).toISOString()).toBe(input.start ? "2026-10-31T19:00:00.000Z" : "2026-10-31T16:00:00.000Z");
+    if (input.title) expect(result.event.title).toBe("Renamed");
+    const stored = parseEventDocument(fake.objects.get(href)!.ics);
+    expect(stored.master.props.some(p => p.name === "DTEND" || p.name === "DURATION")).toBe(false);
+    expect(fake.log.filter(l => l.method === "PUT")).toHaveLength(1);
+    for (const end of [result.event.start, "2026-10-31T00:00:00Z"]) {
+      await expect(handleUpdate(ctx, { uid: "synthetic", calendar: "Test", end })).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    expect(fake.log.filter(l => l.method === "PUT")).toHaveLength(1);
+  });
+
   it.each([false, true])("resolves create after discovery move and checks writability %s", async (readOnly) => {
     const { fake, ctx } = setup();
     await ctx.session.getCalendars();

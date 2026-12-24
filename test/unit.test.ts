@@ -313,12 +313,14 @@ describe("event", () => {
 
   it("rejects bad input", () => {
     expect(() => buildNewEvent({ title: "", start: "2026-08-20" }, TZ, "U")).toThrow(/title/);
-    expect(() => buildNewEvent({ title: "x", start: "2026-08-20T10:00", end: "2026-08-20T09:00" }, TZ, "U")).toThrow(/end must not be before/);
+    expect(() => buildNewEvent({ title: "x", start: "2026-08-20T10:00", end: "2026-08-20T09:00" }, TZ, "U")).toThrow(/end must be after/);
     expect(() => buildNewEvent({ title: "x", start: "2026-08-20T10:00", alarms: [-5] }, TZ, "U")).toThrow(/alarms/);
   });
 
   it("patches an existing event preserving unknown props and keeping duration when start moves", () => {
     const parsed = parseEventDocument(ICLOUD_ICS);
+    // This edit exercises a recognized zone without unverified embedded rules.
+    parsed.vcal.children = parsed.vcal.children.filter(c => c.name !== "VTIMEZONE");
     const current = componentToEvent(parsed, { tz: TZ, calendarId: "c", calendarName: "C", readOnly: false });
     const out = patchEvent(parsed, current, { start: "2026-08-18T13:00", location: "", notes: null, title: "Weekly sync v2" }, TZ);
     expect(out).toContain("DTSTART;TZID=America/Los_Angeles:20260818T130000");

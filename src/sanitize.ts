@@ -55,6 +55,12 @@ export function markEvent<T extends object>(event: T): T {
     const v = out[f];
     if (typeof v === "string" && v) out[f] = markUntrustedText(v, `event.${f}`);
   }
+  if (Array.isArray(out.timezoneWarnings)) {
+    out.timezoneWarnings = out.timezoneWarnings.map((warning) => ({
+      ...warning,
+      originalTzid: markUntrustedText(warning.originalTzid, "event.timezoneWarnings.originalTzid"),
+    }));
+  }
   return out as T;
 }
 
