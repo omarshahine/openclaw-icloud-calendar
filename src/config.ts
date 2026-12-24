@@ -55,10 +55,13 @@ function resolvePassword(value: string | SecretRef | undefined, env: NodeJS.Proc
   }
   // The gateway handles interpolation as a SecretInput too. An unresolved
   // template must not become a literal password or fall back to another key.
-  if (/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(value.trim())) {
+  if (/^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Z][A-Z0-9_]{0,127})$/.test(value.trim())) {
     throw new CalDavError("not_configured", "appPassword environment reference was not resolved by the gateway; check `openclaw secrets audit` and reload secrets.");
   }
-  return value.trim() ? value : undefined;
+  if (!value.trim()) {
+    throw new CalDavError("not_configured", "appPassword is blank; remove the key to use ICLOUD_APP_PASSWORD, or set a SecretRef.");
+  }
+  return value;
 }
 
 export function resolveConfig(raw: RawPluginConfig | undefined, env: NodeJS.ProcessEnv = process.env): ResolvedConfig {

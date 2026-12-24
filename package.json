@@ -54,7 +54,7 @@
     "url": "https://github.com/omarshahine/openclaw-icloud-calendar.git"
   },
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=24.16.0 <25 || >=26.1.0"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.49"

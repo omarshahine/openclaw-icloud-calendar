@@ -87,7 +87,7 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    Keep the file private, and its existing absolute JSON pointer ID (for example
    `/icloud/appPassword`). Run `openclaw secrets audit`, then reload secrets. A
    missing or unavailable credential is isolated to the plugin; invalid provider
-   policies can still prevent gateway startup. The plugin will not resolve an
+   policies or unmigrated provider aliases can still prevent gateway startup. The plugin will not resolve an
    unresolved ref independently or silently use another password.
    When `appPassword` is omitted entirely, the legacy `ICLOUD_APP_PASSWORD`
    environment fallback still works; remove an empty `appPassword` key rather

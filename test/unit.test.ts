@@ -384,7 +384,8 @@ describe("config", () => {
       expect(() => resolveConfig({ appleId: "a@b.com", appPassword: ref, timezone: TZ }, env)).toThrow(/was not resolved by the gateway/);
     }
     expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "${TEST_ICLOUD_PW}" }, env)).toThrow(/was not resolved by the gateway/);
-    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "" }, env)).toThrow(/appPassword is not configured/);
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "$TEST_ICLOUD_PW" }, env)).toThrow(/was not resolved by the gateway/);
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "" }, env)).toThrow(/appPassword is blank/);
   });
   it("declares appPassword as a secret input in the manifest", async () => {
     const { readFileSync } = await import("node:fs");
