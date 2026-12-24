@@ -90,7 +90,8 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    policies can still prevent gateway startup. The plugin will not resolve an
    unresolved ref independently or silently use another password.
    When `appPassword` is omitted entirely, the legacy `ICLOUD_APP_PASSWORD`
-   environment fallback still works; `appleId` can fall back to `ICLOUD_APPLE_ID`.
+   environment fallback still works; remove an empty `appPassword` key rather
+   than leaving it blank. `appleId` can fall back to `ICLOUD_APPLE_ID`.
 
 
 ## Configuration

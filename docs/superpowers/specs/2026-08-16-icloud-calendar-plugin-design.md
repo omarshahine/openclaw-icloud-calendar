@@ -24,7 +24,7 @@ Hand-rolled zero-runtime-dependency CalDAV client (`fetch` + a small namespace-a
 ```
 src/
   index.ts              OpenClaw entry: definePluginEntry, resolve config/secret, register tools
-  config.ts             config parsing, SecretRef resolution (env | file+jsonPointer), tz default
+  config.ts             config parsing, gateway-resolved secret input (supersedes local SecretRef resolution), tz default
   errors.ts             CalDavError with typed codes
   caldav/
     xml.ts              minimal XML parser + DAV request body builders
