@@ -5,7 +5,7 @@ import { formatIsoInZone, isValidTimeZone, offsetMinutes, parseICalDate, parseIn
 import { expandRrule, recurrenceToRrule, rruleToRecurrence } from "../src/ical/rrule.js";
 import { buildNewEvent, componentToEvent, parseEventDocument, patchEvent, triggerToMinutes, minutesToTrigger } from "../src/ical/event.js";
 import { isSuspicious, markEvent } from "../src/sanitize.js";
-import { jsonPointer, resolveConfig } from "../src/config.js";
+import { resolveConfig } from "../src/config.js";
 
 const TZ = "America/Los_Angeles";
 
@@ -365,18 +365,36 @@ describe("sanitize", () => {
 });
 
 describe("config", () => {
-  it("resolves plain, env-interpolated and env-fallback values, and validates tz", () => {
-    process.env.TEST_ICLOUD_PW = "pw";
-    const c = resolveConfig({ appleId: "a@b.com", appPassword: "${TEST_ICLOUD_PW}", timezone: TZ });
+  it("resolves plain and omitted values, and validates tz", () => {
+    const c = resolveConfig({ appleId: "a@b.com", appPassword: "pw", timezone: TZ }, {});
     expect(c.appPassword).toBe("pw");
     expect(c.serverUrl).toBe("https://caldav.icloud.com");
+    expect(resolveConfig(undefined, { ICLOUD_APPLE_ID: "a@b.com", ICLOUD_APP_PASSWORD: "legacy" }).appPassword).toBe("legacy");
     expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "x", timezone: "Nope/Zone" })).toThrow(/time zone/);
     expect(() => resolveConfig({ appleId: "a@b.com" }, {})).toThrow(/appPassword/);
-    const ref = resolveConfig({ appleId: "a@b.com", appPassword: { source: "env", provider: "env", id: "TEST_ICLOUD_PW" } });
-    expect(ref.appPassword).toBe("pw");
   });
-  it("follows json pointers", () => {
-    expect(jsonPointer({ a: { "b/c": [1, { d: "x" }] } }, "/a/b~1c/1/d")).toBe("x");
+  it("accepts a password the gateway already resolved from a SecretRef", () => {
+    const c = resolveConfig({ appleId: "a@b.com", appPassword: "resolved-by-gateway", timezone: TZ }, {});
+    expect(c.appPassword).toBe("resolved-by-gateway");
+  });
+  it("fails closed on all unresolved refs, despite a legacy password or present env value", () => {
+    const env = { ICLOUD_APP_PASSWORD: "old-password", TEST_ICLOUD_PW: "fake-secret" };
+    for (const source of ["store", "exec", "env", "file"] as const) {
+      const ref = { source, provider: source === "file" ? "secrets" : "default", id: source === "file" ? "/icloud/appPassword" : "TEST_ICLOUD_PW" };
+      expect(() => resolveConfig({ appleId: "a@b.com", appPassword: ref, timezone: TZ }, env)).toThrow(/was not resolved by the gateway/);
+    }
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "${TEST_ICLOUD_PW}" }, env)).toThrow(/was not resolved by the gateway/);
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "$TEST_ICLOUD_PW" }, env)).toThrow(/was not resolved by the gateway/);
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "${lower_case}" }, env)).toThrow(/uppercase env name/);
+    expect(() => resolveConfig({ appleId: "a@b.com", appPassword: "" }, env)).toThrow(/appPassword is blank/);
+  });
+  it("declares appPassword as a secret input in the manifest", async () => {
+    const { readFileSync } = await import("node:fs");
+    const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+    expect(manifest.configContracts.secretInputs.paths).toEqual([{ path: "appPassword", expected: "string", ownerKind: "capability" }]);
+    const ref = manifest.configSchema.properties.appPassword.oneOf.find((s: { type: string }) => s.type === "object");
+    expect(ref.properties.source.enum).toEqual(["env", "file", "exec", "store"]);
+    expect(manifest.uiHints.appPassword.sensitive).toBe(true);
   });
 });
 

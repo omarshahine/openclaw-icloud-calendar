@@ -33,10 +33,14 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
 1. Turn on two-factor authentication for your Apple Account if it is not already on.
 2. Create an app-specific password at <https://account.apple.com> → Sign-In and Security →
    App-Specific Passwords. Name it "OpenClaw". Copy the `xxxx-xxxx-xxxx-xxxx` value.
-3. Make it available to the gateway as an environment variable named `ICLOUD_APP_PASSWORD` (or store
-   it in `~/.openclaw/secrets.json` and reference it with a SecretRef, see below).
+3. Store it in the OpenClaw secret store as a protected secret (the value is write-only afterwards
+   and is never shown to the agent):
 
-4. Configure the plugin in `openclaw.json`:
+   ```bash
+   openclaw secrets store set ICLOUD_APP_PASSWORD --kind secret
+   ```
+
+4. Configure the plugin in `openclaw.json` and reference the stored secret with a SecretRef:
 
    ```jsonc
    {
@@ -46,7 +50,7 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
            "enabled": true,
            "config": {
              "appleId": "you@icloud.com",
-             "appPassword": "${ICLOUD_APP_PASSWORD}",
+             "appPassword": { "source": "store", "provider": "default", "id": "ICLOUD_APP_PASSWORD" },
              "timezone": "America/Los_Angeles"
            }
          }
@@ -55,19 +59,52 @@ openclaw plugins install clawhub:openclaw-icloud-calendar
    }
    ```
 
-   `appPassword` also accepts a SecretRef (`{"source":"env","provider":"env","id":"ICLOUD_APP_PASSWORD"}`
-   or `{"source":"file","provider":"secrets","id":"/icloud/appPassword"}` pointing into
-   `~/.openclaw/secrets.json`). Plain strings work but are discouraged.
+   OpenClaw 2026.12.4 or newer is required. `appPassword` is declared as a secret input (`configContracts.secretInputs`), so the gateway
+   resolves any SecretRef source (`store`, `exec`, `file`, `env`) through its own secrets runtime,
+   redacts the field in Settings and includes it in `openclaw secrets audit`. `file` and `exec`
+   refs need a matching `secrets.providers` entry, as for every other OpenClaw credential.
 
-   Without any config, the plugin falls back to `ICLOUD_APPLE_ID` and `ICLOUD_APP_PASSWORD`
-   environment variables.
+   `"${ICLOUD_APP_PASSWORD}"` and plain strings also work but are discouraged: environment
+   variables of the gateway are readable by commands the agent runs, and plaintext config is
+   readable by the agent. Use uppercase environment-variable names as required
+   by the gateway.
+
+   **Migrating existing SecretRefs:** Before upgrading, change an old env ref with
+   `provider: "env"` to `provider: "default"` (or configure an explicit env provider
+   under `secrets.providers`). For an existing file ref with `provider: "secrets"`,
+   add the following provider to the existing `secrets.providers` map without
+   replacing other entries:
+
+   ```json5
+   {
+     secrets: {
+       providers: {
+         secrets: { source: "file", path: "~/.openclaw/secrets.json", mode: "json" }
+       }
+     }
+   }
+   ```
+
+   Keep the file private, and its existing absolute JSON pointer ID (for example
+   `/icloud/appPassword`). Run `openclaw secrets audit`, then reload secrets. A
+   missing or unavailable credential is isolated to the plugin; invalid provider
+   policies or unmigrated provider aliases can still prevent gateway startup. The plugin will not resolve an
+   unresolved ref independently or silently use another password. A later
+   tool call reads the current gateway configuration after secrets reload;
+   it discards the cached client when credentials change or become unavailable.
+   When `appPassword` is omitted entirely, the legacy `ICLOUD_APP_PASSWORD`
+   environment fallback still works; remove an empty `appPassword` key rather
+   than leaving it blank. `appleId` can fall back to `ICLOUD_APPLE_ID`. If the
+   plugin had an explicit password in this running instance, reload the plugin
+   after removing it before intentionally returning to the legacy fallback.
+
 
 ## Configuration
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
 | `appleId` | string | | Apple Account email. Required. |
-| `appPassword` | string / `${ENV}` / SecretRef | | App-specific password. Required. Never your Apple Account password. |
+| `appPassword` | SecretRef / `${ENV}` / string | | App-specific password. Required. Prefer a SecretRef (`store`, `exec`, `file`, `env`). Never your Apple Account password. |
 | `timezone` | IANA string | host time zone | Used to interpret naive times the agent sends and to format results. |
 | `serverUrl` | string | `https://caldav.icloud.com` | Must be `https`. Any CalDAV server that speaks the same dialect should work, but iCloud is what is tested. |
 | `calendars` | string[] | all | Allowlist of calendar ids or names the agent may see and modify. |
